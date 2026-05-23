@@ -1,0 +1,341 @@
+#include <iostream>
+#include <fstream>
+#include <vector>
+#include <sstream>
+#include <ctime>
+#include <iomanip>
+#include <limits>
+#include <cstring>
+
+using namespace std;
+
+class Account
+{
+private:
+    int accountNumber;
+    string name;
+    string password;
+    double balance;
+
+public:
+    Account()
+    {
+        accountNumber = 0;
+        balance = 0;
+    }
+
+    Account(int accNo, string n, string pass, double bal)
+    {
+        accountNumber = accNo;
+        name = n;
+        password = pass;
+        balance = bal;
+    }
+
+    int getAccountNumber() const { return accountNumber; }
+    string getName() const { return name; }
+    string getPassword() const { return password; }
+    double getBalance() const { return balance; }
+
+    void deposit(double amount) { balance += amount; }
+
+    bool withdraw(double amount)
+    {
+        if (amount > balance) return false;
+        balance -= amount;
+        return true;
+    }
+
+    void display() const
+    {
+        cout << "\n  +----------------------------------+\n";
+        cout << "  |       ACCOUNT INFORMATION        |\n";
+        cout << "  +----------------------------------+\n";
+        cout << "  | Account No : " << left << setw(20) << accountNumber << "|\n";
+        cout << "  | Name       : " << setw(20) << name                  << "|\n";
+        cout << fixed << setprecision(2);
+        cout << "  | Balance    : Rs." << setw(17) << balance            << "|\n";
+        cout << "  +----------------------------------+\n";
+    }
+
+    string toFileString() const
+    {
+        return to_string(accountNumber) + "|" + name + "|" + password + "|" + to_string(balance);
+    }
+
+    static Account fromFileString(const string& line)
+    {
+        stringstream ss(line);
+        string accNo, name, pass, bal;
+        getline(ss, accNo, '|');
+        getline(ss, name,  '|');
+        getline(ss, pass,  '|');
+        getline(ss, bal,   '|');
+        return Account(stoi(accNo), name, pass, stod(bal));
+    }
+};
+
+class BankSystem
+{
+private:
+    vector<Account> accounts;
+
+    void loadAccounts()
+    {
+        accounts.clear();
+        ifstream file("accounts.txt");
+        string line;
+        while (getline(file, line))
+            if (!line.empty())
+                accounts.push_back(Account::fromFileString(line));
+        file.close();
+    }
+
+    void saveAccounts()
+    {
+        ofstream file("accounts.txt");
+        for (const auto& acc : accounts)
+            file << acc.toFileString() << "\n";
+        file.close();
+    }
+
+    int generateAccountNumber()
+    {
+        return 1000 + (int)accounts.size() + 1;
+    }
+
+    Account* findAccount(int accNo)
+    {
+        for (auto& acc : accounts)
+            if (acc.getAccountNumber() == accNo)
+                return &acc;
+        return nullptr;
+    }
+
+    void recordTransaction(const string& message)
+    {
+        ofstream file("transactions.txt", ios::app);
+        time_t now = time(0);
+        char buf[26];
+        strncpy(buf, ctime(&now), 25);
+        buf[24] = '\0';
+        file << "[" << buf << "] " << message << "\n";
+        file.close();
+    }
+
+    void clearInput()
+    {
+        cin.clear();
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+    }
+
+public:
+    BankSystem() { loadAccounts(); }
+
+    void createAccount()
+    {
+        string name, password;
+        double balance;
+
+        clearInput();
+
+        cout << "\n  Enter Customer Name   : ";
+        getline(cin, name);
+
+        cout << "  Create Password       : ";
+        getline(cin, password);
+
+        cout << "  Enter Initial Deposit : Rs.";
+        cin >> balance;
+
+        if (balance < 0)
+        {
+            cout << "\n  [!] Invalid amount.\n";
+            return;
+        }
+
+        int accNo = generateAccountNumber();
+        accounts.emplace_back(accNo, name, password, balance);
+        saveAccounts();
+        recordTransaction("Account Created -> Acc No: " + to_string(accNo) + " | Name: " + name);
+
+        cout << "\n  [OK] Account created successfully!\n";
+        cout << "  >>   Account Number : " << accNo << "\n";
+        cout << "       Keep this number safe.\n";
+    }
+
+    void depositMoney(Account* user)
+    {
+        double amount;
+        cout << "\n  Enter Deposit Amount : Rs.";
+        cin >> amount;
+
+        if (amount <= 0) { cout << "\n  [!] Invalid amount.\n"; return; }
+
+        user->deposit(amount);
+        saveAccounts();
+        recordTransaction("Deposit -> Acc No: " + to_string(user->getAccountNumber()) +
+                          " | Amount: Rs." + to_string(amount));
+        cout << fixed << setprecision(2);
+        cout << "\n  [OK] Rs." << amount << " deposited successfully.\n";
+        cout << "  >>   New Balance : Rs." << user->getBalance() << "\n";
+    }
+
+    void withdrawMoney(Account* user)
+    {
+        double amount;
+        cout << "\n  Enter Withdrawal Amount : Rs.";
+        cin >> amount;
+
+        if (amount <= 0) { cout << "\n  [!] Invalid amount.\n"; return; }
+
+        if (!user->withdraw(amount))
+        {
+            cout << "\n  [!] Insufficient balance.\n";
+            cout << "  >>   Available : Rs." << fixed << setprecision(2) << user->getBalance() << "\n";
+            return;
+        }
+
+        saveAccounts();
+        recordTransaction("Withdraw -> Acc No: " + to_string(user->getAccountNumber()) +
+                          " | Amount: Rs." + to_string(amount));
+        cout << fixed << setprecision(2);
+        cout << "\n  [OK] Rs." << amount << " withdrawn successfully.\n";
+        cout << "  >>   Remaining Balance : Rs." << user->getBalance() << "\n";
+    }
+
+    void transferMoney(Account* user)
+    {
+        int receiverAccNo;
+        double amount;
+
+        cout << "\n  Enter Receiver Account Number : ";
+        cin >> receiverAccNo;
+
+        if (receiverAccNo == user->getAccountNumber())
+        {
+            cout << "\n  [!] Cannot transfer to the same account.\n";
+            return;
+        }
+
+        Account* receiver = findAccount(receiverAccNo);
+        if (!receiver) { cout << "\n  [!] Receiver account not found.\n"; return; }
+
+        cout << "  Receiver Name : " << receiver->getName() << "\n";
+        cout << "  Enter Transfer Amount : Rs.";
+        cin >> amount;
+
+        if (amount <= 0) { cout << "\n  [!] Invalid amount.\n"; return; }
+
+        if (!user->withdraw(amount))
+        {
+            cout << "\n  [!] Insufficient balance.\n";
+            return;
+        }
+
+        receiver->deposit(amount);
+        saveAccounts();
+        recordTransaction("Transfer -> From: " + to_string(user->getAccountNumber()) +
+                          " To: " + to_string(receiverAccNo) +
+                          " | Amount: Rs." + to_string(amount));
+        cout << fixed << setprecision(2);
+        cout << "\n  [OK] Rs." << amount << " transferred to " << receiver->getName() << ".\n";
+        cout << "  >>   Your Remaining Balance : Rs." << user->getBalance() << "\n";
+    }
+
+    void showTransactionHistory()
+    {
+        ifstream file("transactions.txt");
+        if (!file)
+        {
+            cout << "\n  No transaction history found.\n";
+            return;
+        }
+        string line;
+        cout << "\n  +---------- TRANSACTION HISTORY ----------+\n";
+        while (getline(file, line))
+            cout << "  " << line << "\n";
+        cout << "  +-----------------------------------------+\n";
+        file.close();
+    }
+
+    void login()
+    {
+        int accNo;
+        string password;
+
+        cout << "\n  Enter Account Number : ";
+        cin >> accNo;
+        clearInput();
+
+        cout << "  Enter Password       : ";
+        getline(cin, password);
+
+        Account* user = findAccount(accNo);
+
+        if (!user || user->getPassword() != password)
+        {
+            cout << "\n  [!] Invalid account number or password.\n";
+            return;
+        }
+
+        cout << "\n  [OK] Login successful! Welcome, " << user->getName() << ".\n";
+
+        int choice;
+        do
+        {
+            cout << "\n  +------------------------------+\n";
+            cout << "  |         ACCOUNT MENU         |\n";
+            cout << "  +------------------------------+\n";
+            cout << "  |  1. Deposit Money            |\n";
+            cout << "  |  2. Withdraw Money           |\n";
+            cout << "  |  3. Transfer Money           |\n";
+            cout << "  |  4. Check Balance            |\n";
+            cout << "  |  5. Logout                   |\n";
+            cout << "  +------------------------------+\n";
+            cout << "  Choice : ";
+            cin >> choice;
+
+            switch (choice)
+            {
+            case 1: depositMoney(user);  break;
+            case 2: withdrawMoney(user); break;
+            case 3: transferMoney(user); break;
+            case 4: user->display();     break;
+            case 5: cout << "\n  [OK] Logged out successfully.\n"; break;
+            default: cout << "\n  [!] Invalid choice.\n";
+            }
+        } while (choice != 5);
+    }
+};
+
+int main()
+{
+    BankSystem bank;
+    int choice;
+
+    do
+    {
+        cout << "\n  +==============================+\n";
+        cout << "  |    BANK MANAGEMENT SYSTEM    |\n";
+        cout << "  +==============================+\n";
+        cout << "  |  1. Create Account           |\n";
+        cout << "  |  2. Login                    |\n";
+        cout << "  |  3. Transaction History      |\n";
+        cout << "  |  4. Exit                     |\n";
+        cout << "  +==============================+\n";
+        cout << "  Choice : ";
+        cin >> choice;
+
+        switch (choice)
+        {
+        case 1: bank.createAccount();           break;
+        case 2: bank.login();                   break;
+        case 3: bank.showTransactionHistory();  break;
+        case 4: cout << "\n  Thank you for using the system. Goodbye!\n\n"; break;
+        default: cout << "\n  [!] Invalid choice.\n";
+        }
+    } while (choice != 4);
+
+    return 0;
+}
